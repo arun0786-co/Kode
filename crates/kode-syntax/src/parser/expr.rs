@@ -282,7 +282,7 @@ impl Parser {
                     );
                 }
                 TokenKind::LBracket => {
-                    self.bump();
+                    let open = self.bump().span;
                     self.skip_newlines();
                     // `xs[..]`, `xs[..3]`, `xs[1..3]`, `xs[1..=3]`: a slice.
                     let start = if matches!(self.peek(), TokenKind::DotDot | TokenKind::DotDotEq) {
@@ -302,7 +302,7 @@ impl Parser {
                             Some(Box::new(self.parse_expr(0)?))
                         };
                         self.skip_newlines();
-                        let close = self.expect(TokenKind::RBracket, "`]`")?.span;
+                        let close = self.expect_close(TokenKind::RBracket, "`]`", open)?.span;
                         let span = e.span.join(close);
                         e = self.mk(
                             span,
@@ -317,7 +317,7 @@ impl Parser {
                         let Some(index) = start else {
                             unreachable!("`[` without a value is a slice")
                         };
-                        let close = self.expect(TokenKind::RBracket, "`]`")?.span;
+                        let close = self.expect_close(TokenKind::RBracket, "`]`", open)?.span;
                         let span = e.span.join(close);
                         e = self.mk(
                             span,
@@ -373,10 +373,11 @@ impl Parser {
                 }
             }
             TokenKind::LParen => {
+                let open = tok.span;
                 self.skip_newlines();
                 let inner = self.parse_expr(0)?;
                 self.skip_newlines();
-                self.expect(TokenKind::RParen, "`)`")?;
+                self.expect_close(TokenKind::RParen, "`)`", open)?;
                 Ok(inner)
             }
             TokenKind::LBracket => {
@@ -392,7 +393,9 @@ impl Parser {
                         break;
                     }
                 }
-                let end = self.expect(TokenKind::RBracket, "`]` or `,`")?.span;
+                let end = self
+                    .expect_close(TokenKind::RBracket, "`]` or `,`", tok.span)?
+                    .span;
                 Ok(self.mk(tok.span.join(end), ExprKind::List(items)))
             }
             TokenKind::LBrace => {
@@ -412,7 +415,9 @@ impl Parser {
                         break;
                     }
                 }
-                let end = self.expect(TokenKind::RBrace, "`}` or `,`")?.span;
+                let end = self
+                    .expect_close(TokenKind::RBrace, "`}` or `,`", tok.span)?
+                    .span;
                 Ok(self.mk(tok.span.join(end), ExprKind::Map(pairs)))
             }
             other => Err(Diagnostic::error(
@@ -425,7 +430,7 @@ impl Parser {
 
     /// `( arg, name: arg, ... )`. Returns the arguments and the span of `)`.
     fn parse_args(&mut self) -> Result<(Vec<Arg>, Span), Diagnostic> {
-        self.bump(); // (
+        let open = self.bump().span; // (
         self.skip_newlines();
         let mut args = Vec::new();
         while !matches!(self.peek(), TokenKind::RParen) {
@@ -448,14 +453,11 @@ impl Parser {
                 break;
             }
         }
-        if !matches!(self.peek(), TokenKind::RParen) {
-            return Err(Diagnostic::error(
-                "E0103",
-                format!("expected `)` or `,`, found {}", self.peek().describe()),
-                self.span(),
-            ));
-        }
-        let end = self.bump().span;
+        // A missing separator is about the token found; a group that ran into its
+        // own end is about the `(`. `expect_close` decides which it is.
+        let end = self
+            .expect_close(TokenKind::RParen, "`)` or `,`", open)?
+            .span;
         Ok((args, end))
     }
 
